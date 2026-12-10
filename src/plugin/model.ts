@@ -5,6 +5,7 @@ import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Stream
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { connect, type Agent, type Handlers } from './agent.ts';
+import { guidance, register, type Link, type ToolApi } from './bridge.ts';
 import { debug } from './debug.ts';
 import { blocks, PROVIDER_ID, split } from './history.ts';
 import { asker, type PermissionApi } from './permission.ts';
@@ -36,10 +37,14 @@ export type Runtime = {
   /** Project instructions and skills for a chat, sent when agy starts it fresh. */
   instructions: Map<string, string>;
   agents: Map<string, string>;
+  /** The tools OpenCode put in a chat's last request, when it put any there. */
+  offered: Map<string, ReadonlySet<string>>;
+  /** OpenCode's tool registry, where OpenChamber's tools are; without it agy gets no bridge. */
+  tools?: ToolApi;
   onContextLimit: (acpModelID: string, size: number) => void;
 };
 
-type Owner = { agent: Agent; cwd: string; handlers: Handlers; busy: boolean; idle?: ReturnType<typeof setTimeout> };
+type Owner = { agent: Agent; cwd: string; handlers: Handlers; busy: boolean; link?: Link; idle?: ReturnType<typeof setTimeout> };
 
 const owners = new Map<string, Owner>();
 
@@ -47,15 +52,40 @@ async function drop(sessionID: string, owner = owners.get(sessionID)) {
   if (!owner) return;
   clearTimeout(owner.idle);
   if (owners.get(sessionID) === owner) owners.delete(sessionID);
+  owner.link?.close();
   await owner.agent.close();
 }
 
 export const closeAll = () => Promise.all([...owners.keys()].map((id) => drop(id)));
 
-async function open(sessionID: string, cwd: string, signal: AbortSignal, resume?: string) {
+/** OpenChamber's tools for the chat's agy session, when OpenCode lists them; a chat works without them. */
+async function bridge(runtime: Runtime, sessionID: string) {
+  if (!runtime.tools) return undefined;
+  const chat = { sessionID, tools: runtime.tools, permission: runtime.permission, offered: () => runtime.offered.get(sessionID) };
+  try {
+    const systemPrompt = await guidance(chat);
+    if (!systemPrompt) return undefined;
+    return { link: await register(chat), systemPrompt };
+  } catch (error) {
+    debug('bridge.unavailable', error);
+    return undefined;
+  }
+}
+
+async function open(runtime: Runtime, sessionID: string, cwd: string, signal: AbortSignal, resume?: string) {
   const handlers: Handlers = { update: () => {}, permission: cancelled };
-  const agent = await connect(cwd, handlers, AbortSignal.any([signal, AbortSignal.timeout(SETUP_MS)]), resume ? { sessionId: resume } : undefined);
-  const owner: Owner = { agent, cwd, handlers, busy: false };
+  const tools = await bridge(runtime, sessionID);
+  let agent: Agent;
+  try {
+    agent = await connect(cwd, handlers, AbortSignal.any([signal, AbortSignal.timeout(SETUP_MS)]), resume ? { sessionId: resume } : undefined, {
+      mcpServers: tools ? [tools.link.server] : [],
+      systemPrompt: tools?.systemPrompt,
+    });
+  } catch (error) {
+    tools?.link.close();
+    throw error;
+  }
+  const owner: Owner = { agent, cwd, handlers, busy: false, link: tools?.link };
   owners.set(sessionID, owner);
   void agent.closed.then(() => drop(sessionID, owner)).catch(() => {});
   return owner;
@@ -153,14 +183,14 @@ export class AntigravityModel implements LanguageModelV3 {
     let fresh = !resumable;
     const start = async () => {
       if (owner) return owner;
-      if (!resumable) return open(sessionID, cwd, signal);
+      if (!resumable) return open(runtime, sessionID, cwd, signal);
       try {
-        return await open(sessionID, cwd, signal, resumable.acpSessionId);
+        return await open(runtime, sessionID, cwd, signal, resumable.acpSessionId);
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Error && error.name === 'AgyMissingError') throw error;
         fresh = true;
-        return open(sessionID, cwd, signal);
+        return open(runtime, sessionID, cwd, signal);
       }
     };
     owner = await start();
@@ -170,7 +200,7 @@ export class AntigravityModel implements LanguageModelV3 {
       if (fresh || !invalidSession(error) || signal.aborted) throw error;
       await drop(sessionID, owner);
       fresh = true;
-      owner = await open(sessionID, cwd, signal);
+      owner = await open(runtime, sessionID, cwd, signal);
       await owner.agent.select(input.acpModelID);
     }
 
@@ -203,6 +233,9 @@ export class AntigravityModel implements LanguageModelV3 {
       translate.update(update);
     };
     owner.handlers.permission = compaction ? cancelled : (request) => (request.sessionId === agent.sessionId ? translate.permission(request) : cancelled());
+    if (owner.link && !compaction) {
+      owner.link.turn = { agent: runtime.agents.get(sessionID), signal, claim: translate.claim, result: translate.result };
+    }
     clearTimeout(owner.idle);
     owner.busy = true;
     const turnOwner = owner;
@@ -220,6 +253,7 @@ export class AntigravityModel implements LanguageModelV3 {
       turnOwner.busy = false;
       turnOwner.handlers.update = () => {};
       turnOwner.handlers.permission = cancelled;
+      if (turnOwner.link) turnOwner.link.turn = undefined;
       if (owners.get(sessionID) === turnOwner) turnOwner.idle = setTimeout(() => void drop(sessionID, turnOwner), IDLE_MS);
       turnOwner.idle?.unref?.();
     }

@@ -1,7 +1,7 @@
 {
   "name": "openchamber-antigravity",
-  "version": "1.0.0",
-  "description": "Google Antigravity models in OpenChamber's model picker, run by your own agy CLI over the Agent Client Protocol, plus your Antigravity quota on the Usage page.",
+  "version": "1.1.0",
+  "description": "Google Antigravity models in OpenChamber's model picker, run by your own agy CLI over the Agent Client Protocol, with OpenChamber's tools over MCP and your Antigravity quota on the Usage page.",
   "private": true,
   "type": "module",
   "license": "MIT",

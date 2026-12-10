@@ -19,6 +19,10 @@ export type ToolResult = { text: string; failed: boolean };
 
 export const TODO_TOOL = 'todowrite';
 
+/** The MCP server through which agy reaches OpenChamber's tools (bridge.ts). */
+export const BRIDGE_SERVER = 'openchamber';
+const BRIDGE_PREFIX = `mcp_${BRIDGE_SERVER}_`;
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -92,6 +96,32 @@ export function extractText(content: ToolCallUpdate['content']) {
   return parts.length ? parts.join('\n') : undefined;
 }
 
+/**
+ * An OpenChamber tool agy called through the bridge: tools it loads on demand go through its `call_mcp_tool` with
+ * their arguments, tools it loads up front are `mcp_openchamber_<tool>` and report only a summary.
+ */
+export function bridged(update: ToolCallUpdate): { tool: string; input?: Record<string, unknown> } | undefined {
+  const name = update.name ?? '';
+  const raw = isRecord(update.rawInput) ? update.rawInput : undefined;
+  if (name === 'call_mcp_tool' && raw?.ServerName === BRIDGE_SERVER && typeof raw.ToolName === 'string' && raw.ToolName) {
+    return { tool: raw.ToolName, input: isRecord(raw.Arguments) ? raw.Arguments : {} };
+  }
+  if (name.startsWith(BRIDGE_PREFIX) && name.length > BRIDGE_PREFIX.length) return { tool: name.slice(BRIDGE_PREFIX.length) };
+  return undefined;
+}
+
+const SCHEMA_CACHE = new RegExp(`[\\\\/]\\.gemini[\\\\/][^\\\\/]+[\\\\/]mcp[\\\\/]${BRIDGE_SERVER}[\\\\/][^\\\\/]+\\.json$`);
+
+/** agy reading the schema it cached for a bridged tool, before the first call of a tool it loads on demand. */
+export function schemaRead(update: ToolCallUpdate) {
+  if (update.kind !== 'read') return false;
+  const raw = isRecord(update.rawInput) ? update.rawInput : undefined;
+  const files = [firstString(raw, 'Path', 'path', 'AbsolutePath'), ...(update.locations ?? []).map((location) => location.path)].filter(
+    (file): file is string => typeof file === 'string',
+  );
+  return files.length > 0 && files.every((file) => SCHEMA_CACHE.test(file));
+}
+
 function unmappedTool(update: ToolCallUpdate): NormalizedTool {
   const raw = isRecord(update.rawInput) ? update.rawInput : undefined;
   const base = update.name ?? (update.kind ? kindNames[update.kind] : undefined) ?? update.kind ?? 'agent_tool';
@@ -115,6 +145,10 @@ function translateTool(update: ToolCallUpdate): NormalizedTool {
   const title = update.title?.trim().toLowerCase() ?? '';
   const kind = update.kind;
   const locationPath = update.locations?.[0]?.path;
+
+  // OpenChamber's own record: its name and input, so OpenChamber draws its pages and cards for it.
+  const bridge = bridged(update);
+  if (bridge) return { name: bridge.tool, input: bridge.input ?? {} };
 
   if (['run_command', 'shell', 'bash', 'execute_command'].includes(name) || kind === 'execute') {
     const command = firstString(raw, 'CommandLine', 'command', 'cmd') ?? (update.title?.trim() || undefined);

@@ -6,7 +6,18 @@ import type { LanguageModelV3StreamPart, LanguageModelV3Usage } from '@ai-sdk/pr
 import { isDeepStrictEqual } from 'node:util';
 import { debug } from './debug.ts';
 import { PROVIDER_ID } from './history.ts';
-import { format, normalize, parseTodos, summarizeTodos, TODO_TOOL, type NormalizedTool, type ToolPermission } from './tools.ts';
+import {
+  bridged,
+  format,
+  normalize,
+  parseTodos,
+  schemaRead,
+  summarizeTodos,
+  TODO_TOOL,
+  type NormalizedTool,
+  type ToolPermission,
+  type ToolResult,
+} from './tools.ts';
 
 /** Asks OpenCode for permission; resolves true when allowed. */
 export type Ask = (permission: ToolPermission, tool: ToolCallUpdate, signal: AbortSignal) => Promise<boolean>;
@@ -14,6 +25,9 @@ export type Ask = (permission: ToolPermission, tool: ToolCallUpdate, signal: Abo
 const cancelled = (): RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } });
 
 const UNSUPPORTED_PERMISSION = '[Denied by OpenCode: this Antigravity action has no matching OpenCode permission, so it is denied by default.]';
+
+// agy reports a bridged call over ACP while the call itself reaches the bridge over HTTP; either can come first.
+const CLAIM_WAIT_MS = 2_000;
 
 function mergeUpdate(current: ToolCallUpdate, next: ToolCallUpdate): ToolCallUpdate {
   return {
@@ -34,7 +48,19 @@ function samePermissionTarget(expected: ToolPermission, actual: ToolPermission |
   return isDeepStrictEqual(expected, actual);
 }
 
-type Entry = NormalizedTool & { id: string; update: ToolCallUpdate; emitted: boolean; settled: boolean; unsupported: boolean };
+type Entry = NormalizedTool & {
+  id: string;
+  update: ToolCallUpdate;
+  emitted: boolean;
+  settled: boolean;
+  unsupported: boolean;
+  /** An OpenChamber tool agy called through the bridge: published once the call reaches the bridge, with its input. */
+  bridge?: { claimed: boolean };
+  /** agy reading the schema it cached for a bridged tool: plumbing the chat does not show. */
+  hidden?: boolean;
+};
+
+type Waiter = { tool: string; input: Record<string, unknown>; take: (entry: Entry) => void };
 
 /** Translates ACP session updates into stream parts, and answers agy's permission requests through `ask`. */
 export function translator(options: {
@@ -72,10 +98,10 @@ export function translator(options: {
     });
   };
 
-  const settle = (entry: Entry) => {
+  const settle = (entry: Entry, outcome?: ToolResult) => {
     publish(entry);
     entry.settled = true;
-    const result = format(entry.name, entry.update, entry.input, cwd);
+    const result = outcome ?? format(entry.name, entry.update, entry.input, cwd);
     const text = entry.unsupported ? [result.text, UNSUPPORTED_PERMISSION].filter(Boolean).join('\n') : result.text;
     emit({
       type: 'tool-result',
@@ -87,20 +113,73 @@ export function translator(options: {
     });
   };
 
+  // Bridged calls that reached the bridge before agy reported them, and those that got a record of their own.
+  const waiters: Waiter[] = [];
+  const orphans: Entry[] = [];
+
+  /** The record a bridged call joins: agy's report of it, matched by tool and, when agy reports them, arguments. */
+  const unclaimed = (tool: string, input: Record<string, unknown>) => {
+    let first: Entry | undefined;
+    for (const entry of tools.values()) {
+      if (!entry.bridge || entry.bridge.claimed || entry.settled || entry.name !== tool) continue;
+      if (isDeepStrictEqual(entry.input, input)) return entry;
+      first ??= entry;
+    }
+    return first;
+  };
+
+  const take = (entry: Entry, input: Record<string, unknown>) => {
+    entry.bridge = { claimed: true };
+    entry.input = input;
+    publish(entry);
+    return entry.id;
+  };
+
+  const orphan = (tool: string, input: Record<string, unknown>) => {
+    const entry: Entry = { id: nextID(), name: tool, input, update: { toolCallId: '' }, emitted: false, settled: false, unsupported: false };
+    orphans.push(entry);
+    return entry;
+  };
+
   const tool = (update: ToolCallUpdate) => {
     let entry = tools.get(update.toolCallId);
     if (!entry) {
-      entry = { id: nextID(), ...normalize(update, cwd), update, emitted: false, settled: false, unsupported: false };
+      const normalized = normalize(update, cwd);
+      const call = bridged(update);
+      const waiter = call && waiters.find((item) => item.tool === normalized.name);
+      const adopted = call && !waiter ? orphans.find((item) => item.name === normalized.name) : undefined;
+      if (adopted) {
+        // A call that already has its record: agy's report joins it.
+        orphans.splice(orphans.indexOf(adopted), 1);
+        adopted.update = update;
+        entry = adopted;
+      } else {
+        entry = {
+          id: nextID(),
+          ...normalized,
+          update,
+          emitted: false,
+          settled: false,
+          unsupported: false,
+          ...(call ? { bridge: { claimed: false } } : {}),
+          ...(schemaRead(update) ? { hidden: true } : {}),
+        };
+      }
       tools.set(update.toolCallId, entry);
+      if (waiter) {
+        waiters.splice(waiters.indexOf(waiter), 1);
+        waiter.take(entry);
+      }
     } else if (!entry.settled) {
       entry.update = mergeUpdate(entry.update, update);
       // Until it is published, the call follows what agy fills in.
       if (!entry.emitted) Object.assign(entry, normalize(entry.update, cwd));
     }
-    if (entry.settled) return entry;
+    if (entry.settled || entry.hidden) return entry;
     const status = entry.update.status;
     if (status === 'completed' || status === 'failed') settle(entry);
-    else if (status === 'in_progress') publish(entry);
+    // A bridged call waits for the bridge, which knows its input.
+    else if (status === 'in_progress' && !entry.bridge) publish(entry);
     return entry;
   };
 
@@ -149,6 +228,9 @@ export function translator(options: {
       const existing = tools.get(request.toolCall.toolCallId);
       const entry = existing ?? tool(request.toolCall);
       if (entry.settled) return cancelled();
+      // A bridged call answers to OpenCode's rules once it reaches the bridge, and the schema agy cached for one is the
+      // bridge's own, so neither needs an answer from the user here.
+      if (entry.bridge || entry.hidden) return allow ? { outcome: { outcome: 'selected', optionId: allow.optionId } } : cancelled();
       const candidate = existing ? mergeUpdate(entry.update, request.toolCall) : entry.update;
       const translated = normalize(candidate, cwd);
       if (!entry.emitted) {
@@ -179,11 +261,43 @@ export function translator(options: {
       return { outcome: { outcome: 'selected', optionId: allow.optionId } };
     },
 
+    /**
+     * The chat record of a call that reached the bridge, published with the call's input: agy's report of the call
+     * when there is one, else a record of its own. Resolves to the record's ID, which the call runs under.
+     */
+    claim(tool: string, input: Record<string, unknown>): Promise<string> {
+      const found = unclaimed(tool, input);
+      if (found) return Promise.resolve(take(found, input));
+      return new Promise((resolve) => {
+        const waiter: Waiter = {
+          tool,
+          input,
+          take: (entry) => {
+            clearTimeout(timer);
+            resolve(take(entry, input));
+          },
+        };
+        const timer = setTimeout(() => {
+          waiters.splice(waiters.indexOf(waiter), 1);
+          resolve(take(orphan(tool, input), input));
+        }, CLAIM_WAIT_MS);
+        waiters.push(waiter);
+      });
+    },
+
+    /** Settles a bridged call's record with what the tool returned. */
+    result(id: string, text: string, failed: boolean) {
+      const entry = [...tools.values(), ...orphans].find((item) => item.id === id);
+      if (!entry || entry.settled || signal.aborted) return;
+      settle(entry, { text, failed });
+    },
+
     /** Closes open text and fails calls agy never finished. */
     finish() {
       end();
-      for (const entry of tools.values()) {
-        if (entry.settled) continue;
+      for (const waiter of waiters.splice(0)) waiter.take(orphan(waiter.tool, waiter.input));
+      for (const entry of new Set([...tools.values(), ...orphans])) {
+        if (entry.settled || entry.hidden) continue;
         publish(entry);
         entry.settled = true;
         emit({

@@ -3,6 +3,7 @@
 import type {
   Client,
   ContentBlock,
+  McpServer,
   PromptResponse,
   SessionConfigOption,
   SessionNotification,
@@ -15,6 +16,7 @@ import { accessSync, constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
+import { isRecord } from './tools.ts';
 
 const CLOSE_TIMEOUT_MS = 2_000;
 
@@ -72,6 +74,14 @@ function choices(option: SessionConfigOption | undefined): Choice[] {
     .map((item) => ({ id: item.value, name: item.name }));
 }
 
+/** What a chat's session gets on top of agy's own setup, through agy's supported extension points. */
+export type Extensions = {
+  /** MCP servers for this session only; agy does not keep them with the conversation. */
+  mcpServers?: McpServer[];
+  /** Text agy appends to its system prompt (`_meta.antigravity.systemPrompt.append`). */
+  systemPrompt?: string;
+};
+
 /**
  * Starts `agy acp` in `cwd` and opens a session: resumes `resume.sessionId` when given, else a new one.
  * The process is killed on `signal` during setup, and by `close()` afterwards.
@@ -81,6 +91,7 @@ export async function connect(
   handlers: Handlers,
   signal: AbortSignal,
   resume?: { sessionId: string },
+  extensions: Extensions = {},
 ) {
   const agy = findAgy();
   if (!agy) throw new AgyMissingError();
@@ -154,18 +165,23 @@ export async function connect(
     );
     if (initialized.protocolVersion !== 1) throw new Error('agy does not speak ACP protocol version 1');
     const capabilities = initialized.agentCapabilities;
+    // agy reaches MCP servers over HTTP only when it says so; it takes appended system prompt text the same way.
+    const mcpServers = capabilities?.mcpCapabilities?.http ? (extensions.mcpServers ?? []) : [];
+    const antigravity = isRecord(capabilities?._meta) && isRecord(capabilities._meta.antigravity) ? capabilities._meta.antigravity : undefined;
+    const append = mcpServers.length && extensions.systemPrompt && isRecord(antigravity?.systemPrompt) && antigravity.systemPrompt.append === true;
+    const setup = { cwd, mcpServers, ...(append ? { _meta: { antigravity: { systemPrompt: { append: extensions.systemPrompt } } } } : {}) };
     const session = resume
       ? {
           ...(await rpc(
             capabilities?.sessionCapabilities?.resume
-              ? connection.resumeSession({ cwd, sessionId: resume.sessionId, mcpServers: [] })
+              ? connection.resumeSession({ ...setup, sessionId: resume.sessionId })
               : capabilities?.loadSession
-                ? connection.loadSession({ cwd, sessionId: resume.sessionId, mcpServers: [] })
+                ? connection.loadSession({ ...setup, sessionId: resume.sessionId })
                 : Promise.reject(new Error('agy cannot restore sessions')),
           )),
           sessionId: resume.sessionId,
         }
-      : await rpc(connection.newSession({ cwd, mcpServers: [] }));
+      : await rpc(connection.newSession(setup));
     signal.throwIfAborted();
     const sessionId = session.sessionId;
 

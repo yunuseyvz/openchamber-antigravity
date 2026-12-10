@@ -1,5 +1,6 @@
 // OpenCode plugin: Google Antigravity models in the model picker, each turn run by the user's own unmodified
-// `agy acp` through the Agent Client Protocol, with agy's own tools and loop.
+// `agy acp` through the Agent Client Protocol, with agy's own tools and loop, plus OpenChamber's tools over MCP.
+import { closeBridge, type ToolApi } from './bridge.ts';
 import { catalogID, discover, type Catalog, type CatalogModel } from './catalog.ts';
 import { debug } from './debug.ts';
 import { PROVIDER_ID } from './history.ts';
@@ -32,7 +33,8 @@ function toModel(model: CatalogModel, image: boolean, limits: Record<string, num
     providerID: PROVIDER_ID,
     name: model.name,
     variants: model.variants,
-    // agy runs its own tools; OpenCode's are never handed to it.
+    // agy runs its own loop: OpenCode never hands it tool definitions to answer with calls. OpenChamber's tools reach
+    // it as an MCP server instead (bridge.ts), which agy calls itself.
     capabilities: { tools: false, input: image ? ['text', 'image'] : ['text'], output: ['text'] },
     time: { released: 0 },
     cost: [],
@@ -95,6 +97,8 @@ type Context = {
     get: (input: { sessionID: string }) => Promise<{ location?: { directory?: string }; subpath?: string }>;
     hook: (name: string, callback: (event: any) => void, options?: { providerID: string }) => Promise<unknown>;
   };
+  /** Older OpenCode builds have no tool registry for plugins; agy then runs without OpenChamber's tools. */
+  tool?: ToolApi;
 };
 
 export default {
@@ -113,6 +117,8 @@ export default {
       sessionDirectory: async (sessionID) => sessionFolder(await ctx.session.get({ sessionID })),
       instructions: new Map(),
       agents: new Map(),
+      offered: new Map(),
+      tools: typeof ctx.tool?.list === 'function' ? ctx.tool : undefined,
       onContextLimit(acpModelID, size) {
         if (!catalog) return;
         const id = catalogID(catalog.models, acpModelID);
@@ -188,6 +194,8 @@ export default {
         if (builtin) return;
         const text = instructionsOf(event.system);
         if (text) runtime.instructions.set(event.sessionID, text);
+        if (isRecord(event.tools)) runtime.offered.set(event.sessionID, new Set(Object.keys(event.tools)));
+        debug('context', { sessionID: event.sessionID, tools: isRecord(event.tools) ? Object.keys(event.tools) : undefined });
       },
       scoped,
     );
@@ -202,7 +210,9 @@ export default {
 
     return async () => {
       reloads.delete(reload);
-      if (--runtimes === 0) await closeAll();
+      if (--runtimes > 0) return;
+      await closeAll();
+      closeBridge();
     };
   },
 };
