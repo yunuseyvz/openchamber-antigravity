@@ -1,0 +1,54 @@
+{
+  "name": "openchamber-antigravity",
+  "version": "1.0.0",
+  "description": "Google Antigravity models in OpenChamber's model picker, run by your own agy CLI over the Agent Client Protocol, plus your Antigravity quota on the Usage page.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.9.0"
+    },
+    "id": "antigravity",
+    "name": "Antigravity",
+    "icon": "icon.svg",
+    "contributes": {
+      "opencodePlugin": "plugin",
+      "providerLogos": {
+        "antigravity": "assets/antigravity.svg"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "provides": [
+          "quota"
+        ],
+        "permissions": {
+          "exec": [
+            "agy"
+          ]
+        }
+      },
+      "quota": {
+        "providers": []
+      }
+    }
+  },
+  "scripts": {
+    "build": "bun build src/plugin/index.ts --outfile plugin/index.js --target node --format esm && bunx openchamber-guest-bundle --node service/main.ts service/main.js",
+    "check": "bunx openchamber-guest-check",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.6.0",
+    "@openchamber/sdk": "2.9.0",
+    "diff": "8",
+    "zod": "4"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "3",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
