@@ -16,7 +16,7 @@ agy's sign-in. agy can also call OpenChamber's tools, such as memory, project to
 2. Run `bun install && bun run build` in this folder.
 3. In OpenChamber, add the folder under Settings → Extensions and allow it.
 
-The models appear under Google Antigravity a few seconds later. The model list is cached for a day.
+The models appear under Google Antigravity a few seconds later. The model list refreshes every hour.
 
 ![The model picker filtered to Google Antigravity](assets/readme/model-picker.png)
 

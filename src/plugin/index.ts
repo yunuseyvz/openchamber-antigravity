@@ -1,5 +1,6 @@
 // OpenCode plugin: Google Antigravity models in the model picker, each turn run by the user's own unmodified
 // `agy acp` through the Agent Client Protocol, with agy's own tools and loop, plus OpenChamber's tools over MCP.
+import { isDeepStrictEqual } from 'node:util';
 import { closeBridge, type ToolApi } from './bridge.ts';
 import { catalogID, discover, type Catalog, type CatalogModel } from './catalog.ts';
 import { debug } from './debug.ts';
@@ -9,7 +10,7 @@ import { isRecord } from './tools.ts';
 
 const PACKAGE = 'aisdk:@openchamber/antigravity';
 const CATALOG_KEY = 'catalog';
-const REFRESH_MS = 24 * 60 * 60_000;
+const REFRESH_MS = 60 * 60_000;
 // After a failed discovery (agy missing or signed out), wait before spawning it again.
 const RETRY_MS = 5 * 60_000;
 const TITLE_MAX = 60;
@@ -135,9 +136,12 @@ export default {
       discovering ??= discover(ctx.location.directory, AbortSignal.timeout(60_000))
         .then(async (found) => {
           debug('discover.done', { models: found.models.map((model) => model.id) });
-          catalog = { ...found, limits: { ...(catalog?.limits ?? {}), ...found.limits }, checked: Date.now() };
+          const previous = catalog;
+          catalog = { ...found, limits: { ...(previous?.limits ?? {}), ...found.limits }, checked: Date.now() };
           await ctx.storage.set(CATALOG_KEY, catalog).catch(() => {});
-          await Promise.all([...reloads].map((run) => run().catch(() => {})));
+          const { checked: _before, ...was } = previous ?? { checked: 0 };
+          const { checked: _now, ...now } = catalog;
+          if (!isDeepStrictEqual(was, now)) await Promise.all([...reloads].map((run) => run().catch(() => {})));
         })
         .catch((error) => {
           // agy missing or signed out: no models for now; the next start tries again.
@@ -161,6 +165,11 @@ export default {
     });
     const reload = () => ctx.provider.reload();
     reloads.add(reload);
+    // A running OpenCode checks the list again once it is older than REFRESH_MS, and retries a failed discovery.
+    const ticker = setInterval(() => {
+      if (!builtin) refresh();
+    }, RETRY_MS);
+    ticker.unref?.();
 
     await ctx.aisdk.hook(
       'sdk',
@@ -209,6 +218,7 @@ export default {
     );
 
     return async () => {
+      clearInterval(ticker);
       reloads.delete(reload);
       if (--runtimes > 0) return;
       await closeAll();
