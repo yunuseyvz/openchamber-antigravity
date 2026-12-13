@@ -1,33 +1,28 @@
-# Antigravity for OpenChamber
+<p align="center"><img src="assets/readme/banner.png" alt="Antigravity for OpenChamber" width="100%"></p>
 
-Google Antigravity in OpenChamber's model picker. Your own `agy` CLI runs every turn with its own tools, and it can
-use OpenChamber's tools as well: remembering things, keeping project notes, starting sessions on other models.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3b82f6" alt="License: MIT"></a>
+  <a href="https://github.com/openchamber/openchamber"><img src="https://img.shields.io/badge/OpenChamber-2.9%2B-555" alt="OpenChamber 2.9 or later"></a>
+  <img src="https://img.shields.io/badge/OpenCode-2.x-555" alt="OpenCode 2.x">
+  <a href="https://antigravity.google/download"><img src="https://img.shields.io/badge/agy-1.5.28-8ab4f8" alt="Tested with agy 1.5.28"></a>
+</p>
 
-No custom OpenCode build is involved. The extension adds an OpenCode plugin and a small local service, and both run
-your locally installed, unmodified `agy`.
-
-## What you get
-
-- **Models.** The models your Antigravity account offers, with their effort levels (low to xhigh), under
-  *Google Antigravity* in the picker.
-- **Chat.** agy's answer, its reasoning and its steps (read, write, edit, shell, search, web) appear as OpenCode's own
-  tool records, with diffs and command output.
-- **OpenChamber's tools.** agy gets OpenChamber's tools for memory, project notes and todos, notifications, sessions
-  and worktrees, workflows, secrets, schedules, and the terminal and browser panels. Pages are the exception (see
-  Limits): agy shows data and asks questions with UI blocks in its reply.
-- **Approvals.** When agy asks before a step, OpenChamber asks you under your OpenCode permission rules, and agy gets a
-  one-time answer. OpenChamber's tools follow the same rules.
-- **Usage.** Your Antigravity quota, with its weekly limit and reset, under Settings → Usage, in the header and in Work
-  Status.
+Google Antigravity models in OpenChamber's model picker. Each turn runs in your own `agy` CLI, with agy's tools and
+agy's sign-in. agy can also call OpenChamber's tools, such as memory, project todos, sessions and workflows.
 
 ## Setup
 
-1. Install the [Antigravity CLI](https://antigravity.google/download) and sign in once: run `agy` in a terminal.
-2. Build the extension: `bun install && bun run build`.
-3. In OpenChamber, add this folder under **Settings → Extensions** and allow it.
+1. Install the [Antigravity CLI](https://antigravity.google/download) and run `agy` once to sign in.
+2. Run `bun install && bun run build` in this folder.
+3. In OpenChamber, add the folder under Settings → Extensions and allow it.
 
-The models show up within a few seconds. The list is cached for a day, so a new account or plan appears after the next
-refresh or an OpenCode restart.
+The models appear under Google Antigravity a few seconds later. The model list is cached for a day.
+
+![The model picker filtered to Google Antigravity](assets/readme/model-picker.png)
+
+Your weekly Antigravity quota shows under Settings → Usage, in the header and in Work Status.
+
+![Antigravity usage in OpenChamber's settings](assets/readme/usage.png)
 
 ## How it works
 
@@ -37,62 +32,32 @@ OpenChamber → OpenCode → plugin model ──ACP──▶ agy acp (your CLI, 
                               └── local MCP server ◀──┘ agy calls OpenChamber's tools
 ```
 
-**Turns.** Every request OpenCode makes to an Antigravity model is one whole agy turn. agy runs its own loop and its
-own tools, and the turn comes back as a single answer that always ends, so OpenCode never runs a tool on agy's behalf.
-Each chat keeps one `agy acp` session, and a turn sends only what agy has not seen yet: your new message, plus what other
-models said in between if you switched. When agy cannot continue a session (a new chat, an edited history, a
-compaction), it starts fresh, with the project instructions and up to 32 KB of the earlier conversation as context.
+A request to an Antigravity model is one whole agy turn. agy runs its own loop and its own tools, and the turn comes
+back as a single answer, so OpenCode never runs a step for agy. Each chat keeps one `agy acp` session and sends it only
+the messages it hasn't seen.
 
-**OpenChamber's tools.** When agy opens a chat's session, the plugin hands it a small MCP server on `127.0.0.1`, with a
-token of its own for each agy process. agy calls the tools itself, through its own MCP support. Each call runs the tool
-OpenChamber registered in OpenCode, for the chat it came from and under that chat's permission rules, and shows up as
-OpenChamber's own record. That way secret cards and workflow approvals appear in the chat as usual. Tools used
-directly in a chat (secrets, workflows) are loaded up front; agy loads the others when it first needs them.
-
-**Housekeeping.** The agy session survives an OpenCode restart, and an idle agy process stops after ten minutes. Chat
-titles are made from your first message, so naming a chat never starts agy. A failed turn is not retried, because it
-may already have run commands.
-
-If your OpenCode has Antigravity built in ([anomalyco/opencode#68406](https://github.com/anomalyco/opencode/pull/68406)
-or a later release), the plugin steps back and lets the built-in provider serve the models.
+The plugin also starts an MCP server on `127.0.0.1` for each agy process. A call to it runs the tool OpenChamber
+registered in OpenCode, for that chat and under its permission rules, and appears in the chat as OpenChamber's own
+record. When agy asks before a step, OpenChamber asks you under the same rules.
 
 ## Limits
 
-- **No pages yet.** OpenChamber draws a page from details that OpenCode keeps only for tool calls it ran itself, and
-  agy runs its calls itself. Until OpenChamber can draw a page without them, agy doesn't get the page tool.
-- **Three minutes per tool call.** agy ends any MCP call after three minutes. A secret card has to be filled in within
-  that time, so agy is told to ask in its reply when you might be away.
-- **agy decides what it asks about.** OpenCode checks every request agy makes and denies actions it has no matching
-  permission for. Steps agy takes without asking follow agy's own permission preset (`agy`, then `/permissions`).
-  Nothing sandboxes the agy process.
-- **One turn at a time.** A message you send while agy is working waits until the turn ends or you stop it.
-- **Fresh starts.** Changes to instruction files or skills reach agy when it next starts a chat fresh.
-- **A young API.** OpenCode's plugin API is still young, and an OpenCode update may need a plugin update.
+- agy has no page tool. OpenChamber draws a page from details OpenCode keeps only for calls it ran itself, so agy
+  shows data and asks questions with UI blocks in its reply.
+- agy ends every MCP call after three minutes, so a secret card has to be filled in within that time.
+- Steps agy takes without asking follow agy's own permission preset (`agy`, then `/permissions`). Nothing sandboxes the
+  agy process.
+- A message sent while agy works waits until the turn ends.
+- Changes to instruction files or skills reach agy the next time it starts a chat fresh.
+- Probably more stuff which I didn't notice yet.
 
 ## Terms
 
-Section 6 of the [Antigravity terms](https://antigravity.google/terms) and the
-[FAQ](https://antigravity.google/docs/faq/) allow running the unmodified Antigravity harness through its supported
-interfaces, "such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a
-tool or subagent from another harness, … or configuring it through supported customization and extension mechanisms
-(such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)". This extension:
+Section 6 of the [Antigravity terms](https://antigravity.google/terms) allows running the unmodified agy through its
+supported interfaces and extending it with MCP servers and prompt additions. This extension starts your installed
+`agy acp` and `agy usage`, never reads or sends your Antigravity credentials, and gives agy OpenChamber's tools only as
+an MCP server.
 
-- starts your locally installed, unmodified `agy acp` and `agy usage`;
-- never reads, copies or sends Antigravity credentials, so the sign-in stays with the CLI;
-- gives agy OpenChamber's tools only as an MCP server and a system prompt addition. agy keeps its own loop and tools,
-  and OpenCode never asks agy for one step at a time or runs a step for it;
-- serves one person. Don't share an OpenChamber instance that runs it, since that would share your plan.
+By the terms, and by what several Google employees have said on Twitter, this should be fine to use. It is still at
+your own risk.
 
-You are responsible for how you use your own account.
-
-## Troubleshooting
-
-Set `OPENCHAMBER_ANTIGRAVITY_DEBUG=/path/to/file.log` in OpenCode's environment for a log of model discovery, turns,
-permission requests and tool calls. `OPENCHAMBER_ANTIGRAVITY_AGY` points the plugin at another `agy` binary.
-
-A new build takes effect when OpenCode restarts.
-
-## Credits
-
-Most of the ACP code (tool mapping, permission checks, conversation handoff, model variants) is ported from
-[anomalyco/opencode#68406](https://github.com/anomalyco/opencode/pull/68406) (MIT).
