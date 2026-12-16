@@ -19,8 +19,9 @@ const AGY_TIMEOUT_MS = 15_000;
 // The Usage page, header and Work Status can ask in quick succession; agy asks Google each time.
 const CACHE_MS = 60_000;
 
-// Window names OpenChamber already labels; any other name shows as it is.
+// Window lengths by agy's window name.
 const WINDOW_SECONDS: Record<string, number> = {
+  '5h': 18_000,
   daily: 86_400,
   weekly: 604_800,
 };
@@ -129,32 +130,35 @@ const toWindow = (bucket: Bucket): QuotaProviderWindow | undefined => {
   };
 };
 
-const windowKey = (bucket: Bucket): string => bucket.window || bucket.id || bucket.name || 'limit';
+const WINDOW_LABELS: Record<string, string> = { '5h': '5-Hour', weekly: 'Weekly', daily: 'Daily' };
+
+const windowLabel = (bucket: Bucket): string =>
+  WINDOW_LABELS[bucket.window ?? ''] ?? (bucket.window || bucket.name || bucket.id || 'Limit');
+
+// "Gemini Models" → "Gemini", "Claude and GPT models" → "Claude and GPT".
+const groupLabel = (group: Group): string => (group.name ?? '').replace(/\s+models?$/i, '').trim();
 
 const failure = (error: string): QuotaProviderUsageData => ({ ok: false, configured: true, error, usage: null });
 
 const toUsageData = (groups: Group[]): QuotaProviderUsageData => {
-  // The top-level windows show the tightest limit of each kind; with several model groups each also gets its own row.
+  // Each model group has limits of its own. Merging them would show one group's limit as if it were the account's,
+  // so every group gets its own rows, named after it ("Gemini · Weekly"), in agy's order.
+  const labelled = groups.filter((group) => group.buckets?.length);
   const windows: Record<string, QuotaProviderWindow> = {};
-  const models: Record<string, { windows: Record<string, QuotaProviderWindow> }> = {};
-  for (const group of groups) {
-    const own: Record<string, QuotaProviderWindow> = {};
+  for (const group of labelled) {
     for (const bucket of group.buckets ?? []) {
       const window = toWindow(bucket);
       if (!window) continue;
-      const key = windowKey(bucket);
-      own[key] = window;
-      const current = windows[key];
-      if (!current || (window.usedPercent ?? 0) > (current.usedPercent ?? 0)) windows[key] = window;
+      // With one group, OpenChamber labels its own window names (5h, weekly).
+      const name =
+        labelled.length > 1 && groupLabel(group)
+          ? `${groupLabel(group)} · ${windowLabel(bucket)}`
+          : bucket.window || bucket.id || bucket.name || 'limit';
+      windows[name] = window;
     }
-    if (group.name && Object.keys(own).length) models[group.name] = { windows: own };
   }
   if (!Object.keys(windows).length) return failure('agy reported no quota buckets.');
-  return {
-    ok: true,
-    configured: true,
-    usage: Object.keys(models).length > 1 ? { windows, models } : { windows },
-  };
+  return { ok: true, configured: true, usage: { windows } };
 };
 
 const readUsage = async (): Promise<QuotaProviderUsageData> => {

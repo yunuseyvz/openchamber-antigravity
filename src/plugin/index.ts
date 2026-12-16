@@ -131,7 +131,9 @@ export default {
     };
 
     const refresh = () => {
-      if (catalog && Date.now() - catalog.checked <= REFRESH_MS) return;
+      // A list saved before every model's context window was recorded is checked again at once.
+      const complete = catalog?.models.every((model) => catalog?.limits[model.id]);
+      if (catalog && complete && Date.now() - catalog.checked <= REFRESH_MS) return;
       if (Date.now() - failedAt < RETRY_MS) return;
       discovering ??= discover(ctx.location.directory, AbortSignal.timeout(60_000))
         .then(async (found) => {

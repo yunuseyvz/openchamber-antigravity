@@ -62,7 +62,10 @@ export function catalogID(models: readonly CatalogModel[], acpModelID: string) {
   return models.find((model) => model.modelID === acpModelID || model.variants.some((variant) => variant.settings.acpModelID === acpModelID))?.id;
 }
 
-/** Asks agy for its models with a short-lived session; the context window of the default model comes along. */
+/**
+ * Asks agy for its models with a short-lived session, and each model's context window: agy reports the window with a
+ * usage update when the session starts and again whenever a model with a different window is selected.
+ */
 export async function discover(cwd: string, signal: AbortSignal): Promise<Omit<Catalog, 'checked'>> {
   let size: number | undefined;
   const agent = await connect(
@@ -84,6 +87,16 @@ export async function discover(cwd: string, signal: AbortSignal): Promise<Omit<C
     const current = agent.current();
     const owner = current ? catalogID(models, current) : undefined;
     if (owner && size) limits[owner] = size;
+    for (const model of models) {
+      if (limits[model.id] || signal.aborted) continue;
+      try {
+        await agent.select(model.modelID);
+      } catch {
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (size) limits[model.id] = size;
+    }
     return { models, image: agent.image, limits };
   } finally {
     await agent.close();
