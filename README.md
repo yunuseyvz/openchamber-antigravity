@@ -20,7 +20,7 @@ The models appear under Google Antigravity a few seconds later. The model list r
 
 ![The model picker filtered to Google Antigravity](assets/readme/model-picker.png)
 
-Your weekly Antigravity quota shows under Settings → Usage, in the header and in Work Status.
+Your Antigravity quota shows under Settings → Usage, in the header and in Work Status.
 
 ![Antigravity usage in OpenChamber's settings](assets/readme/usage.png)
 
