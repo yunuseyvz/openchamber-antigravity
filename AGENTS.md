@@ -2,7 +2,9 @@
 
 An OpenChamber extension: an OpenCode plugin (`src/plugin`, built to `plugin/index.js`) and a host service for the
 quota (`service/main.ts`, built to `service/main.js`). `bun run build` builds both, `bun run typecheck` checks types.
-Build outputs are not committed.
+Build outputs are committed, because OpenChamber installs from Git without building: run the build before every commit
+that touches `src`, `service` or the dependencies. CI rebuilds with the Bun version in `packageManager` and fails on a
+difference. Users are offered an update only when `version` in `package.json` goes up.
 
 ## The line the code keeps with Google's terms
 

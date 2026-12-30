@@ -1,0 +1,27 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Takes the Bun version from packageManager in package.json, so the build output matches byte for byte.
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build
+      - name: Built files match the source
+        run: |
+          if ! git diff --exit-code --stat -- plugin/index.js service/main.js; then
+            echo "::error::Run 'bun run build' and commit plugin/index.js and service/main.js."
+            exit 1
+          fi
+      - run: bun run check

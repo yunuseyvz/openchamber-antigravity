@@ -5,8 +5,6 @@ node_modules
 out
 dist
 *.tgz
-plugin/index.js
-service/main.js
 
 # code coverage
 coverage

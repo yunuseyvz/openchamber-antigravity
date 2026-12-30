@@ -1,6 +1,7 @@
 // OpenCode plugin: Google Antigravity models in the model picker, each turn run by the user's own unmodified
 // `agy acp` through the Agent Client Protocol, with agy's own tools and loop, plus OpenChamber's tools over MCP.
 import { isDeepStrictEqual } from 'node:util';
+import { signedIn } from './agent.ts';
 import { closeBridge, type ToolApi } from './bridge.ts';
 import { catalogID, discover, type Catalog, type CatalogModel } from './catalog.ts';
 import { debug } from './debug.ts';
@@ -12,14 +13,19 @@ import { isRecord } from './tools.ts';
 const PACKAGE = 'aisdk:@openchamber/antigravity';
 const CATALOG_KEY = 'catalog';
 const REFRESH_MS = 60 * 60_000;
-// After a failed discovery (agy missing or signed out), wait before spawning it again.
+// After a failed discovery, wait before starting agy again.
 const RETRY_MS = 5 * 60_000;
+// While agy is missing or signed out, how often to check whether the user has set it up.
+const SETUP_POLL_MS = 20_000;
 const TITLE_MAX = 60;
 
 // One catalog for every project OpenCode opens; each project's setup only reads it.
 let catalog: Catalog | undefined;
 let discovering: Promise<void> | undefined;
 let failedAt = 0;
+// The last discovery failed because agy was missing or signed out.
+let awaitingSetup = false;
+let setupCheckedAt = 0;
 let runtimes = 0;
 const reloads = new Set<() => Promise<void>>();
 
@@ -142,6 +148,7 @@ export default {
       discovering ??= discover(ctx.location.directory, AbortSignal.timeout(60_000))
         .then(async (found) => {
           debug('discover.done', { models: found.models.map((model) => model.id) });
+          awaitingSetup = false;
           const previous = catalog;
           catalog = { ...found, limits: { ...(previous?.limits ?? {}), ...found.limits }, checked: Date.now() };
           await ctx.storage.set(CATALOG_KEY, catalog).catch(() => {});
@@ -149,10 +156,10 @@ export default {
           const { checked: _now, ...now } = catalog;
           if (!isDeepStrictEqual(was, now)) await Promise.all([...reloads].map((run) => run().catch(() => {})));
         })
-        .catch((error) => {
-          // agy missing or signed out: no models for now; the next start tries again.
-          debug('discover.failed', error);
+        .catch(async (error) => {
           failedAt = Date.now();
+          awaitingSetup = !(await signedIn());
+          debug('discover.failed', { error: String(error), awaitingSetup });
         })
         .finally(() => {
           discovering = undefined;
@@ -183,6 +190,19 @@ export default {
       if (!builtin) refresh();
     }, RETRY_MS);
     ticker.unref?.();
+    // The models appear soon after the user installs agy or signs in, without a restart.
+    const setup = setInterval(() => {
+      // Every open project has this timer; one check per interval is enough for all of them.
+      if (builtin || !awaitingSetup || Date.now() - setupCheckedAt < SETUP_POLL_MS / 2) return;
+      setupCheckedAt = Date.now();
+      void signedIn().then((ready) => {
+        if (!ready || !awaitingSetup) return;
+        awaitingSetup = false;
+        failedAt = 0;
+        refresh();
+      });
+    }, SETUP_POLL_MS);
+    setup.unref?.();
 
     await ctx.aisdk.hook(
       'sdk',
@@ -232,6 +252,7 @@ export default {
 
     return async () => {
       clearInterval(ticker);
+      clearInterval(setup);
       reloads.delete(reload);
       if (--runtimes > 0) return;
       await closeAll();

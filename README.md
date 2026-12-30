@@ -12,11 +12,19 @@ agy's sign-in. agy can also call OpenChamber's tools, such as memory, project to
 
 ## Setup
 
-1. Install the [Antigravity CLI](https://antigravity.google/download) and run `agy` once to sign in.
-2. Run `bun install && bun run build` in this folder.
-3. In OpenChamber, add the folder under Settings → Extensions and allow it.
+1. Install the [Antigravity CLI](https://antigravity.google/download) and sign in with `agy login`, on the machine
+   OpenChamber runs on.
+2. In OpenChamber, open Settings → Extensions, add this URL and allow what it asks for:
 
-The models appear under Google Antigravity a few seconds later. The model list refreshes every hour.
+   ```
+   https://github.com/yunuseyvz/openchamber-antigravity.git
+   ```
+
+The models appear under Google Antigravity a few seconds later. The model list refreshes every hour. OpenChamber offers
+new versions of the extension in Settings → Extensions.
+
+If no models appear, agy is missing or signed out. `agy login --status` tells you which account it uses, and the
+Antigravity entry under Settings → Usage shows the reason. The models follow within half a minute of signing in.
 
 ![The model picker filtered to Google Antigravity](assets/readme/model-picker.png)
 
@@ -61,6 +69,18 @@ finished file to where the chat wants it.
 - A message sent while agy works waits until the turn ends.
 - Changes to instruction files or skills reach agy the next time it starts a chat fresh.
 - Probably more stuff which I didn't notice yet.
+
+## Development
+
+```bash
+bun install
+bun run build       # writes plugin/index.js and service/main.js
+bun run typecheck
+```
+
+Add your clone as a folder under Settings → Extensions to run it from there. The built files are committed because
+OpenChamber installs extensions without building them, and a GitHub Action checks that they match the source. Bump
+`version` in `package.json` to ship an update.
 
 ## Terms
 

@@ -59,6 +59,17 @@ export function findAgy(): string | undefined {
   return undefined;
 }
 
+/** Whether agy is installed and signed in, by the exit code of its own status command; its output is never read. */
+export function signedIn(): Promise<boolean> {
+  const agy = findAgy();
+  if (!agy) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const child = spawn(agy, ['login', '--status'], { stdio: 'ignore', windowsHide: true, timeout: 15_000 });
+    child.once('error', () => resolve(false));
+    child.once('close', (code) => resolve(code === 0));
+  });
+}
+
 type LegacyModels = { currentModelId: string; availableModels: { modelId: string; name: string }[] };
 
 const isLegacyModels = (value: unknown): value is LegacyModels =>

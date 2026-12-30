@@ -170,7 +170,7 @@ async function answer(token: string, binding: Binding, message: Message, signal:
       return result({
         protocolVersion: PROTOCOLS.includes(requested) ? requested : PROTOCOLS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: BRIDGE_SERVER, title: 'OpenChamber', version: '1.1.0' },
+        serverInfo: { name: BRIDGE_SERVER, title: 'OpenChamber', version: '1.2.0' },
       });
     }
     case 'ping':
