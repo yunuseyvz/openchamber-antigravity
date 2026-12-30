@@ -16,6 +16,9 @@ people. So:
   definitions or return tool calls for OpenCode to run.
 - OpenChamber's tools reach agy only as an MCP server that agy calls itself (`bridge.ts`). OpenCode's own tools (read,
   edit, shell, …) are not bridged, and agy is never steered away from its own.
+- Images are a tool (`antigravity_image`, `image.ts`) that runs a whole agy turn, which the terms allow by name ("calling
+  it as a tool or subagent from another harness"). Do not offer agy as an OpenCode image model: that needs a local
+  endpoint that looks like an image API, close to the "inference backend" the terms rule out.
 - agy's sign-in stays inside agy: never read, copy or send it.
 
 ## agy facts that took effort to find (agy 1.5.28)
@@ -33,6 +36,15 @@ people. So:
   `notifications/cancelled`.
 - agy first probes with `server/discover`, then falls back to `initialize` (protocol `2025-11-25`).
 
+## agy images (agy 1.6.6)
+
+- agy hands an image request to its `image-generator` subagent, whose `generate_image` takes a prompt, up to 3 image
+  paths, a name and an aspect ratio, and no size. It asks no permission. The model is `gemini-nano-banana-3`.
+- The file always lands in `~/.gemini/antigravity-cli/brain/<ACP session ID>/`, whatever path the prompt asks for. ACP
+  reports it only as text in the answer, and `generated()` accepts only files in that folder.
+- The subagent may try up to three times; the prompt asks for one attempt, which nothing enforces.
+- 503 "No capacity available" comes and goes; the same call can work a minute later.
+
 ## Why agy gets no pages (OpenCode 2.5.1, OpenChamber 2.9.1)
 
 OpenChamber's chat draws a finished `openchamber_render` page only from `metadata.openchamber.ok` on the call's record.
@@ -45,5 +57,5 @@ once OpenChamber reads the outcome of a call a provider ran from its output.
 ## Debugging
 
 `OPENCHAMBER_ANTIGRAVITY_DEBUG=/path/to/file.log` in OpenCode's environment logs discovery, turns, permission requests
-and bridge calls. A new build loads when OpenCode restarts (OpenChamber's `POST /api/config/reload`), which cuts off
-running sessions.
+and bridge calls. OpenCode 2.6.6 picked up a new build by itself. When it doesn't, restart it (OpenChamber's
+`POST /api/config/reload`), which cuts off running sessions.

@@ -24,6 +24,12 @@ Your Antigravity quota shows under Settings → Usage, in the header and in Work
 
 ![Antigravity usage in OpenChamber's settings](assets/readme/usage.png)
 
+## Images
+
+Chats with other models get an `antigravity_image` tool. Ask for an image with Antigravity or Nano Banana, and agy
+generates it on your plan. The tool can edit up to three images, set an aspect ratio and save to a path in your project.
+Antigravity chats use agy's own image tool.
+
 ## How it works
 
 ```
@@ -40,8 +46,13 @@ The plugin also starts an MCP server on `127.0.0.1` for each agy process. A call
 registered in OpenCode, for that chat and under its permission rules, and appears in the chat as OpenChamber's own
 record. When agy asks before a step, OpenChamber asks you under the same rules.
 
+An image request is a separate agy turn in an empty folder. agy calls its own image generator, and the plugin copies the
+finished file to where the chat wants it.
+
 ## Limits
 
+- agy makes images of about 1K pixels and has no setting for 2K or 4K. Users report a separate image quota that
+  `agy usage` doesn't show.
 - agy has no page tool. OpenChamber draws a page from details OpenCode keeps only for calls it ran itself, so agy
   shows data and asks questions with UI blocks in its reply.
 - agy ends every MCP call after three minutes, so a secret card has to be filled in within that time.

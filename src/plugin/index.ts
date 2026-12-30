@@ -5,6 +5,7 @@ import { closeBridge, type ToolApi } from './bridge.ts';
 import { catalogID, discover, type Catalog, type CatalogModel } from './catalog.ts';
 import { debug } from './debug.ts';
 import { PROVIDER_ID } from './history.ts';
+import { imageTool } from './image.ts';
 import { AntigravityModel, closeAll, KIND_HEADER, sessionFolder, type Runtime } from './model.ts';
 import { isRecord } from './tools.ts';
 
@@ -99,7 +100,10 @@ type Context = {
     hook: (name: string, callback: (event: any) => void, options?: { providerID: string }) => Promise<unknown>;
   };
   /** Older OpenCode builds have no tool registry for plugins; agy then runs without OpenChamber's tools. */
-  tool?: ToolApi;
+  tool?: ToolApi & {
+    transform?: (edit: (editor: { add: (tool: ReturnType<typeof imageTool>) => void }) => void) => Promise<unknown>;
+    reload?: () => Promise<void>;
+  };
 };
 
 export default {
@@ -165,7 +169,14 @@ export default {
         models: (catalog?.models ?? []).map((model) => toModel(model, catalog?.image ?? false, catalog?.limits ?? {})),
       });
     });
-    const reload = () => ctx.provider.reload();
+    // Offered once agy has answered with its models, so a chat without a signed-in agy never sees the tool.
+    await ctx.tool?.transform?.((editor) => {
+      if (catalog) editor.add(imageTool(runtime));
+    });
+    const reload = async () => {
+      await ctx.provider.reload();
+      await ctx.tool?.reload?.();
+    };
     reloads.add(reload);
     // A running OpenCode checks the list again once it is older than REFRESH_MS, and retries a failed discovery.
     const ticker = setInterval(() => {
